@@ -1,20 +1,20 @@
 #!/usr/bin/env python
 # coding: utf-8
 
-# In[8]:
+# In[ ]:
 
 
-# =====================
-# ENV CHECK
-# =====================
+
+
+
+# In[1]:
+
+
+# Importing dependencies
+
 import sys
 print(sys.executable)
 print(sys.version)
-
-
-# =====================
-# CORE LIBRARIES
-# =====================
 
 import pandas as pd
 import numpy as np
@@ -29,18 +29,10 @@ import copy
 import warnings
 warnings.filterwarnings("ignore")
 
-# =====================
-# TORCH
-# =====================
-
 import torch
 import torch.nn as nn
 import pytorch_lightning as pl
 from torch.utils.data import DataLoader, TensorDataset
-
-# =====================
-# RAPIDS / GPU
-# =====================
 
 import cupy as cp
 import cudf
@@ -50,16 +42,9 @@ from cuml.ensemble import RandomForestClassifier
 from cuml.neighbors import KNeighborsClassifier
 from cuml.linear_model import LogisticRegression
 from cuml.preprocessing import StandardScaler, OrdinalEncoder, LabelEncoder
-
-# =====================
-# XGBOOST
-# =====================
+from cuml.preprocessing import PolynomialFeatures
 
 from xgboost import XGBClassifier
-
-# =====================
-# METRICS
-# =====================
 
 from sklearn.metrics import (
     precision_score,
@@ -70,15 +55,7 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay
 )
 
-# =====================
-# TIME SERIES
-# =====================
-
 from statsmodels.tsa.arima.model import ARIMA
-
-# =====================
-# SEED + DEVICE
-# =====================
 
 RANDOM_SEED = 42
 
@@ -94,7 +71,7 @@ print("Device:", DEVICE)
 print("Seed:", RANDOM_SEED)
 
 
-# In[9]:
+# In[2]:
 
 
 # Loading the data into a Pandas dataframe
@@ -115,7 +92,7 @@ df = cudf.from_pandas(df)
 df
 
 
-# In[10]:
+# In[3]:
 
 
 # Describe the dataset and its properties
@@ -144,7 +121,7 @@ print(f"    Categorical features: {len(categorical_features)}")
 print(f"    Categorical columns: {list(categorical_features)}")
 
 
-# In[11]:
+# In[4]:
 
 
 # Visualize main time series
@@ -179,7 +156,7 @@ plt.tight_layout()
 plt.show()
 
 
-# In[12]:
+# In[5]:
 
 
 # Distribution analysis
@@ -211,7 +188,7 @@ plt.tight_layout()
 plt.show()
 
 
-# In[15]:
+# In[6]:
 
 
 # Data Cleaning
@@ -234,6 +211,11 @@ df_cleaned.set_index("datetime", inplace=True, drop=True)
 
 print(df_cleaned.columns)
 
+
+
+# In[7]:
+
+
 # Feature engineering
 
 # Ratio of successful ops to total ops
@@ -243,6 +225,24 @@ df_cleaned["mac_dl_ok_rate"] = df_cleaned['mac_dl_ok'] / (df_cleaned['mac_dl_ok'
 # Ratio of uplink ops to total ops
 df_cleaned['mac_ul_rate'] = (df_cleaned['mac_ul_ok'] + df_cleaned['mac_ul_nok']) / (df_cleaned['mac_dl_ok'] + df_cleaned['mac_dl_nok'] + 1e-8)
 
+# Ratio of uplink bitrates to total bitrates
+df_cleaned["mac_brate_ul_ratio"] = df_cleaned["mac_dl_brate"] / (df_cleaned["mac_ul_brate"] + df_cleaned["mac_dl_brate"] + 1e-8)
+
+# Ratio of uplink coding schemes to total coding schemes
+df_cleaned["phy_ul_mcs_ratio"] = df_cleaned["mac_dl_mcs"] / (df_cleaned["phy_ul_mcs"] + df_cleaned["phy_dl_mcs"] + 1e-8)
+
+# Time-based feature engineering
+df_cleaned['mac_ul_brate_diff'] = df_cleaned['mac_ul_brate'].diff()
+df_cleaned['mac_dl_brate_diff'] = df_cleaned['mac_dl_brate'].diff()
+
+window = 5
+
+df_cleaned["mac_dl_brate_mean"] = df_cleaned["mac_dl_brate"].rolling(window).mean()
+df_cleaned["mac_dl_brate_std"] = df_cleaned["mac_dl_brate"].rolling(window).std()
+
+df_cleaned["mac_ul_brate_mean"] = df_cleaned["mac_ul_brate"].rolling(window).mean()
+df_cleaned["mac_ul_brate_std"] = df_cleaned["mac_ul_brate"].rolling(window).std()
+
 # Encoding data
 label_encoder = LabelEncoder()
 mob_pattern_encoder = OrdinalEncoder()
@@ -250,7 +250,7 @@ df_cleaned["label"] = label_encoder.fit_transform(df_cleaned["label"]).astype("i
 df_cleaned["mob_pattern"] = mob_pattern_encoder.fit_transform(df_cleaned[["mob_pattern"]]).astype("float32")
 
 
-# In[ ]:
+# In[8]:
 
 
 # Correlation analysis using pandas
@@ -286,7 +286,7 @@ print("This helps identify redundant features and relationships")
 df = df_cleaned
 
 
-# In[ ]:
+# In[9]:
 
 
 # Helper method for graphing the distributions of key parameters according to their labels.
@@ -327,7 +327,7 @@ def plot_box_by_label(data, feature_col, enc=label_encoder, sort_labels=True):
     plt.show()
 
 
-# In[17]:
+# In[10]:
 
 
 features = [
@@ -340,7 +340,9 @@ features = [
     "mac_dl_mcs",
     "phy_ul_mcs",
     "mac_ul_rate",
-    "mob_pattern"
+    "mob_pattern",
+    "phy_ul_mcs_ratio",
+    "mac_brate_ul_ratio"
 ]
 
 # Plot the "OK operations"
@@ -348,7 +350,7 @@ for feature in features[0:2]:
     plot_box_by_label(df, feature)
 
 
-# In[ ]:
+# In[11]:
 
 
 # Plot the rate of "OK operations"
@@ -358,7 +360,7 @@ for feature in features[2:4]:
 # I would have assumed that the ratio of OK ops would affect the labels more.
 
 
-# In[ ]:
+# In[12]:
 
 
 # Plot the bitrates
@@ -366,7 +368,7 @@ for feature in features[4:6]:
     plot_box_by_label(df, feature)
 
 
-# In[ ]:
+# In[13]:
 
 
 # Plot the coding schemes
@@ -374,19 +376,19 @@ for feature in features[6:8]:
     plot_box_by_label(df, feature)
 
 
-# In[ ]:
+# In[14]:
 
 
 # Plot the rate of uplink ops
-plot_box_by_label(df, features[-2])
+plot_box_by_label(df, features[8])
 
 # Plot the mob pattern
-plot_box_by_label(df, features[-1])
+plot_box_by_label(df, features[9])
 
 # This is surprising, because I would expect the movement patterns to affect the outputs more heavily.
 
 
-# In[ ]:
+# In[15]:
 
 
 # Identify the top 10 most correlated features with network traffic types
@@ -401,7 +403,7 @@ top10 = (
 top10
 
 
-# In[ ]:
+# In[16]:
 
 
 # Create the X, y values
@@ -414,11 +416,17 @@ df = df[[
     "mac_dl_mcs",
     "phy_ul_mcs",
     "mac_ul_rate",
-    "label"
+    "label",
+    "phy_ul_mcs_ratio",
+    "mac_brate_ul_ratio",
+    "mac_ul_brate_mean",
+    "mac_ul_brate_std",
+    "mac_ul_brate_diff",
+    "mac_dl_brate_diff"
 ]]
 
 
-# In[ ]:
+# In[17]:
 
 
 # Creating data using a window
@@ -438,25 +446,28 @@ def create_windowed_data(
     data_array = data_array.astype(cp.float32)
 
     n_samples, n_features = data_array.shape
+    n_windows = n_samples - h - l + 1
 
-    X_list = []
-    y_list = []
+    if include_target_history:
+        source_array = data_array
+    else:
+        feature_cols = [j for j in range(n_features) if j != target_col_idx]
+        source_array = data_array[:, feature_cols]
 
-    for i in range(h, n_samples - l + 1):
-        window_start = i - h
-        window_end = i
+    # Create all sliding windows at once
+    X = cp.lib.stride_tricks.sliding_window_view(
+        source_array, window_shape=h, axis=0
+    )
 
-        if include_target_history:
-            X_window = data_array[window_start:window_end, :]
-        else:
-            feature_cols = [j for j in range(n_features) if j != target_col_idx]
-            X_window = data_array[window_start:window_end, :][:, feature_cols]
+    # Keep only valid windows
+    X = X[:n_windows]
 
-        X_list.append(X_window)
-        y_list.append(data_array[i + l - 1, target_col_idx])
+    # sliding_window_view gives shape roughly (n_windows, features, h)
+    # transpose to (n_windows, h, features)
+    X = cp.transpose(X, (0, 2, 1)).astype(cp.float32)
 
-    X = cp.stack(X_list).astype(cp.float32)
-    y = cp.array(y_list, dtype=cp.int32)
+    # Targets
+    y = data_array[h + l - 1:h + l - 1 + n_windows, target_col_idx].astype(cp.int32)
 
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=test_size, shuffle=False
@@ -477,14 +488,8 @@ X_test_flat = x_test.reshape(x_test.shape[0], -1).astype(cp.float32)
 y_train_flat = y_train.ravel().astype(cp.int32)
 y_test_flat = y_test.ravel().astype(cp.int32)
 
-# TODO: REMOVE
-# x_train = x_train[:9000]
-# y_train = y_train[:9000]
-# x_test = x_test[:1800]
-# y_test = y_test[:1800]
 
-
-# In[ ]:
+# In[18]:
 
 
 models = {}
@@ -492,7 +497,7 @@ models = {}
 time_taken = {}
 
 
-# In[ ]:
+# In[19]:
 
 
 # APPROACH 1: RANDOM FOREST 
@@ -510,10 +515,10 @@ models['Random Forest'] = rf_model
 time_taken['Random Forest'] = {'Fitting': time_elapsed}
 
 
-# In[ ]:
+# In[20]:
 
 
-# APPROACH 2: XGBClassifier
+# APPROACH 2: XGBoost
 
 gr_model = XGBClassifier(
     n_estimators=200,
@@ -521,18 +526,21 @@ gr_model = XGBClassifier(
     max_depth=6,
     subsample=0.8,
     colsample_bytree=0.8,
-    tree_method="hist",
-    device="cuda",
+    tree_method="gpu_hist",
+    predictor="gpu_predictor",
     random_state=RANDOM_SEED,
     eval_metric="mlogloss"
 )
 
 start_t = time.time()
-gr_model.fit(cp.asnumpy(X_train_flat), cp.asnumpy(y_train_flat))
+gr_model.fit(
+    cp.asnumpy(X_train_flat),  
+    cp.asnumpy(y_train_flat)
+)
 time_elapsed = time.time() - start_t
 
-models["Gradient Boosting"] = gr_model
-time_taken["Gradient Boosting"] = {"Fitting": time_elapsed}
+models["XGBoost"] = gr_model
+time_taken["XGBoost"] = {"Fitting": time_elapsed}
 
 
 # In[ ]:
@@ -543,22 +551,36 @@ time_taken["Gradient Boosting"] = {"Fitting": time_elapsed}
 scaler = StandardScaler()
 X_train_scaled = scaler.fit_transform(X_train_flat)
 
+
+
+poly = PolynomialFeatures(
+    degree=2,
+    interaction_only=True,   
+    include_bias=False      
+)
+X_train_poly = poly.fit_transform(X_train_scaled)
+
 lg_model = LogisticRegression(
-    max_iter=1000
+    penalty="elasticnet",
+    l1_ratio=0.5,
+    C=1.0,
+    max_iter=2000,
+    tol=1e-5
 )
 
 start_t = time.time()
-lg_model.fit(X_train_scaled, y_train_flat)
+lg_model.fit(X_train_poly, y_train_flat)
 time_elapsed = time.time() - start_t
 
 models["Logistic Regression"] = {
     "model": lg_model,
-    "scaler": scaler
+    "scaler": scaler,
+    "poly": poly
 }
 time_taken["Logistic Regression"] = {"Fitting": time_elapsed}
 
 
-# In[ ]:
+# In[23]:
 
 
 # APPROACH 4: KNN
@@ -576,7 +598,7 @@ models['KNN Model'] = knn_model
 time_taken['KNN Model'] = {'Fitting': time_elapsed}
 
 
-# In[ ]:
+# In[24]:
 
 
 ############ EVALUATION ############
@@ -590,14 +612,14 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay
 )
 
-fig1, ax1 = plt.subplots(2, 2)
+fig1, ax1 = plt.subplots(2, 2, figsize=(12, 10))
 ax1 = ax1.flatten()
 
-fig2, ax2 = plt.subplots(2, 2)
+fig2, ax2 = plt.subplots(2, 2, figsize=(14, 12))
+fig2.subplots_adjust(wspace=0.5, hspace=1.0)
 ax2 = ax2.flatten()
 
 # Flatten test data once on GPU
-X_test_flat = x_test.reshape(x_test.shape[0], -1).astype(cp.float32)
 
 # Move true labels to CPU once for sklearn metrics
 y_test_cpu = cp.asnumpy(y_test.ravel().astype(cp.int32))
@@ -610,7 +632,7 @@ for i, (model_name, model) in enumerate(models.items()):
         y_pred_gpu = model["model"].predict(X_test_scaled)
         y_pred_cpu = cp.asnumpy(cp.asarray(y_pred_gpu).ravel().astype(cp.int32))
 
-    elif model_name == "Gradient Boosting":
+    elif model_name == "XGBoost":
         y_pred_cpu = gr_model.predict(cp.asnumpy(X_test_flat)).astype(np.int32)
 
     else:
@@ -638,6 +660,10 @@ for i, (model_name, model) in enumerate(models.items()):
 
     # Confusion matrix on CPU for display
     classes = np.unique(np.concatenate([y_test_cpu, y_pred_cpu]))
+
+    # Decode class ids back to label names
+    class_names = label_encoder.inverse_transform(cudf.Series(classes)).to_pandas().tolist()
+
     cm = confusion_matrix(
         y_test_cpu,
         y_pred_cpu,
@@ -647,9 +673,18 @@ for i, (model_name, model) in enumerate(models.items()):
 
     disp = ConfusionMatrixDisplay(
         confusion_matrix=cm,
-        display_labels=classes
+        display_labels=class_names
     )
-    disp.plot(ax=ax2[i], colorbar=False)
+
+    disp.plot(
+        ax=ax2[i],
+        cmap="magma",
+        colorbar=False,
+        values_format=".1f"
+    )
+
+    ax2[i].grid(False)
+    ax2[i].set_title(model_name)
 
 for j in range(len(models), 4):
     fig1.delaxes(ax1[j])
@@ -672,7 +707,23 @@ for (model_name, times) in time_taken.items():
     print(f"Time to predict the data: {times['Predicting']} seconds")
 
 # Pop the Logistic model as it's only a baseline and not intended for the ensemble
-models.pop('Logistic Regression')
+# models.pop('Logistic Regression')
+
+
+# In[ ]:
+
+
+# Helper to fix KNN wasting VRAM. I'm training it in batches
+
+def knn_predict_proba_batched(model, X, batch_size=10000):
+    outputs = []
+
+    for i in range(0, X.shape[0], batch_size):
+        X_batch = X[i:i+batch_size]
+        probs = model.predict_proba(X_batch)
+        outputs.append(cp.asarray(probs, dtype=cp.float32))
+
+    return cp.vstack(outputs)
 
 
 # In[ ]:
@@ -680,12 +731,13 @@ models.pop('Logistic Regression')
 
 ############ ENSEMBLE MODEL: STACKING
 
+import gc
 import time
 import cupy as cp
 import numpy as np
 import matplotlib.pyplot as plt
 
-from cuml.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression as SkLogisticRegression
 from sklearn.metrics import (
     precision_score,
     recall_score,
@@ -695,60 +747,88 @@ from sklearn.metrics import (
     ConfusionMatrixDisplay
 )
 
-X_train_flat = x_train.reshape(x_train.shape[0], -1).astype(cp.float32)
-X_test_flat = x_test.reshape(x_test.shape[0], -1).astype(cp.float32)
+gc.collect()
+cp.get_default_memory_pool().free_all_blocks()
+cp.get_default_pinned_memory_pool().free_all_blocks()
 
-y_train_flat = y_train.ravel().astype(cp.int32)
+# Flatten once
+
+y_train_cpu = cp.asnumpy(y_train.ravel().astype(cp.int32))
 y_test_cpu = cp.asnumpy(y_test.ravel().astype(cp.int32))
 
-train_meta = []
-test_meta = []
+X_meta_train_parts = []
+X_meta_test_parts = []
 
 start_t = time.time()
 
 for name, model in models.items():
-    if name == "Gradient Boosting":
-        train_proba = model.predict_proba(cp.asnumpy(X_train_flat))
-        test_proba = model.predict_proba(cp.asnumpy(X_test_flat))
+    if name == "KNN Model":
+        continue
+
+    print(f"Building meta-features for {name}...")
+
+    if name == "XGBoost":
+        train_proba = model.predict_proba(cp.asnumpy(X_train_flat)).astype(np.float32)
+        test_proba = model.predict_proba(cp.asnumpy(X_test_flat)).astype(np.float32)
+
+    elif name == "Logistic Regression":
+        X_train_scaled = model["scaler"].transform(X_train_flat)
+        X_test_scaled = model["scaler"].transform(X_test_flat)
+
+        if "poly" in model:
+            X_train_scaled = model["poly"].transform(X_train_scaled)
+            X_test_scaled = model["poly"].transform(X_test_scaled)
+
+        train_proba = cp.asnumpy(cp.asarray(model["model"].predict_proba(X_train_scaled), dtype=cp.float32))
+        test_proba = cp.asnumpy(cp.asarray(model["model"].predict_proba(X_test_scaled), dtype=cp.float32))
+
     else:
-        train_proba = model.predict_proba(X_train_flat)
-        test_proba = model.predict_proba(X_test_flat)
+        train_proba = cp.asnumpy(cp.asarray(model.predict_proba(X_train_flat), dtype=cp.float32))
+        test_proba = cp.asnumpy(cp.asarray(model.predict_proba(X_test_flat), dtype=cp.float32))
 
-    train_meta.append(cp.asarray(train_proba, dtype=cp.float32))
-    test_meta.append(cp.asarray(test_proba, dtype=cp.float32))
+    X_meta_train_parts.append(train_proba)
+    X_meta_test_parts.append(test_proba)
 
-# Concatenate probabilities from all base models
-X_meta_train = cp.hstack(train_meta).astype(cp.float32)
-X_meta_test = cp.hstack(test_meta).astype(cp.float32)
+    del train_proba, test_proba
+    gc.collect()
+    cp.get_default_memory_pool().free_all_blocks()
+    cp.get_default_pinned_memory_pool().free_all_blocks()
 
-meta_model = LogisticRegression(max_iter=1000)
+X_meta_train = np.hstack(X_meta_train_parts).astype(np.float32)
+X_meta_test = np.hstack(X_meta_test_parts).astype(np.float32)
 
-meta_model.fit(X_meta_train, y_train_flat)
+meta_model = SkLogisticRegression(
+    max_iter=1000,
+    random_state=RANDOM_SEED
+)
+
+meta_model.fit(X_meta_train, y_train_cpu)
 fitting_t = time.time() - start_t
 
 start_t = time.time()
-y_pred_gpu = meta_model.predict(X_meta_test)
+y_pred = meta_model.predict(X_meta_test).astype(np.int32)
 predicting_t = time.time() - start_t
-
-y_pred = cp.asnumpy(cp.asarray(y_pred_gpu).ravel().astype(cp.int32))
 
 precision = precision_score(y_test_cpu, y_pred, average="weighted", zero_division=0)
 recall = recall_score(y_test_cpu, y_pred, average="weighted", zero_division=0)
 f1 = f1_score(y_test_cpu, y_pred, average="weighted", zero_division=0)
 accuracy = accuracy_score(y_test_cpu, y_pred)
 
+plt.figure(figsize=(8, 5))
 plt.bar(
     ["precision", "recall", "f1", "accuracy"],
     [precision, recall, f1, accuracy],
     color="teal",
     edgecolor="black"
 )
-
-plt.title("Ensemble (Stacking - GPU)")
+plt.title("Ensemble (Stacking)")
 plt.ylim(0, 1)
+plt.tight_layout()
 plt.show()
 
 classes = np.unique(np.concatenate([y_test_cpu, y_pred]))
+class_names = label_encoder.inverse_transform(cudf.Series(classes)).to_pandas().tolist()
+
 cm = confusion_matrix(
     y_test_cpu,
     y_pred,
@@ -756,12 +836,27 @@ cm = confusion_matrix(
     normalize="true"
 )
 
+fig, ax = plt.subplots(figsize=(12, 10))
+
 disp = ConfusionMatrixDisplay(
     confusion_matrix=cm,
-    display_labels=classes
+    display_labels=class_names
 )
-disp.plot(colorbar=False)
 
+disp.plot(
+    ax=ax,
+    cmap="magma",
+    colorbar=False,
+    values_format=".1f"
+)
+
+ax.set_title("Ensemble (Stacking)")
+ax.set_xlabel("Predicted")
+ax.set_ylabel("Actual")
+ax.grid(False)
+plt.xticks(rotation=30, ha="right")
+plt.yticks(rotation=0)
+plt.tight_layout()
 plt.show()
 
 print(
@@ -772,3 +867,10 @@ print(
     f"Time taken to fit data={fitting_t}\n"
     f"Time taken to predict data={predicting_t}"
 )
+
+
+# In[ ]:
+
+
+
+
